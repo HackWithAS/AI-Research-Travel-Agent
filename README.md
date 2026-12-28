@@ -11,11 +11,14 @@ The [notebook](Data_Prep_Kit_Demo%20%281%29.ipynb) demonstrates:
 - Preparing sample PDF and ZIP inputs.
 - Converting documents to Parquet records using Data Prep Kit's `Pdf2Parquet`
   transform and JSON content mode.
-- Reading the generated Parquet tables with PyArrow and pandas.
-- Inspecting the output directory and locating generated files.
+- Discovering generated Parquet files inside the selected output directory,
+  including nested or renamed outputs.
+- Inspecting row counts and schema names using PyArrow footer metadata, with
+  an optional bounded pandas preview for non-sensitive sample documents.
 
-The notebook records historical execution output. A fresh end-to-end run has
-not been verified for the current environment.
+The notebook records historical transform execution output. The revised local
+inspection cells have their old outputs cleared. A fresh end-to-end Data Prep
+Kit transform has not been verified for the current environment.
 
 ## Reproducing the notebook
 
@@ -29,14 +32,30 @@ cells install dependencies and download sample files from the internet.
    existing working environment.
 3. Use non-sensitive sample documents for the input directory.
 4. Run the transform cell with `tmp/input` and `tmp/output`.
-5. Inspect the generated Parquet output. The example reads
-   `archive1.parquet` and `redp5110-ch1.parquet`; use the actual output
-   filenames if your inputs differ.
+5. Run `report_parquet_outputs("tmp/output")` in the notebook (or use your
+   chosen transform output folder). It discovers filenames automatically,
+   reports unreadable Parquet files and does not walk the entire working
+   directory. Symlinked paths are skipped during discovery; this is a local
+   inspection helper, not a security sandbox.
+6. For non-sensitive samples only, uncomment the optional five-row preview.
+   The default report reads metadata, not document contents.
 
 The example contains alternative setup commands from earlier experiments.
 Use a single isolated environment rather than running every package-install
 cell indiscriminately. The notebook requires internet access for its sample
 downloads; it is not an offline deployment.
+
+## Local inspection regression tests
+
+In an environment with PyArrow installed, run:
+
+```sh
+python -m unittest -v test_notebook_inspection
+```
+
+These tests extract only the self-contained output inspection cell. They use
+synthetic Parquet buffers and directory fixtures; they do not execute package
+installation, sample downloads, the Data Prep Kit transform, or IBM Cloud.
 
 ## Project direction
 
