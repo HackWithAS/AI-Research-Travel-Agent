@@ -47,7 +47,7 @@ class InspectionTests(unittest.TestCase):
         escape = root / "escape.parquet"
         regular = {root / "a.PARQUET", nested / "new-input.parquet", escape}
 
-        def walk(directory, *, followlinks):
+        def walk(directory, *, followlinks, onerror):
             self.assertEqual(directory, root)
             self.assertFalse(followlinks)
             subdirs = ["linked", "nested"]
@@ -67,7 +67,7 @@ class InspectionTests(unittest.TestCase):
 
         self.assertEqual(inspected, root)
         self.assertEqual(files, [root / "a.PARQUET", nested / "new-input.parquet"])
-        scoped_walk.assert_called_once_with(root, followlinks=False)
+        scoped_walk.assert_called_once_with(root, followlinks=False, onerror=None)
 
     def test_missing_directory_does_not_walk_or_read(self):
         root = Path("/fictional/missing")
@@ -102,7 +102,7 @@ class InspectionTests(unittest.TestCase):
             return {"rows": 3, "columns": ["text"]}
 
         with patch.dict(self.helpers, {
-            "find_parquet_outputs": lambda _: (root, [bad, good]),
+            "find_parquet_outputs": lambda _, **_kwargs: (root, [bad, good]),
             "describe_parquet": metadata,
         }):
             with redirect_stdout(io.StringIO()) as output:
@@ -110,6 +110,46 @@ class InspectionTests(unittest.TestCase):
         self.assertIn("invalid.parquet: could not inspect (ValueError)", output.getvalue())
         self.assertIn("valid.parquet: 3 rows; columns: text", output.getvalue())
         self.assertNotIn("synthetic confidential diagnostic", output.getvalue())
+
+    def test_incomplete_directory_scan_is_reported_without_leaking_error_details(self):
+        root = Path("/fictional/output")
+        valid = root / "visible.parquet"
+
+        def walk(directory, *, followlinks, onerror):
+            self.assertEqual(root, directory)
+            self.assertFalse(followlinks)
+            yield str(root), [], ["visible.parquet"]
+            onerror(PermissionError("synthetic private path"))
+
+        with patch.object(Path, "resolve", lambda path: path), \
+             patch.object(Path, "is_dir", lambda path: path == root), \
+             patch.object(Path, "is_file", lambda path: path == valid), \
+             patch.object(Path, "is_symlink", lambda path: False), \
+             patch.object(os, "walk", side_effect=walk), \
+             patch.dict(self.helpers, {"describe_parquet": lambda _: {"rows": 1, "columns": ["x"]}}):
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(self.helpers["report_parquet_outputs"](root), [valid])
+        report = output.getvalue()
+        self.assertIn("incomplete directory scan (1 error(s))", report)
+        self.assertIn("visible.parquet: 1 rows; columns: x", report)
+        self.assertNotIn("synthetic private path", report)
+
+    def test_no_discovered_files_after_scan_error_is_not_reported_as_complete(self):
+        root = Path("/fictional/output")
+
+        def walk(_directory, *, followlinks, onerror):
+            onerror(PermissionError("synthetic private path"))
+            return iter(())
+
+        with patch.object(Path, "resolve", lambda path: path), \
+             patch.object(Path, "is_dir", lambda path: path == root), \
+             patch.object(os, "walk", side_effect=walk):
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(self.helpers["report_parquet_outputs"](root), [])
+        report = output.getvalue()
+        self.assertIn("incomplete directory scan", report)
+        self.assertIn("No readable Parquet files found in the scanned directories.", report)
+        self.assertNotIn("No Parquet files found.", report)
 
     def test_notebook_no_longer_reads_hardcoded_names_or_walks_cwd(self):
         combined = "\n".join(self.code_cells)

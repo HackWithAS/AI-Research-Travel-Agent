@@ -34,9 +34,10 @@ cells install dependencies and download sample files from the internet.
 4. Run the transform cell with `tmp/input` and `tmp/output`.
 5. Run `report_parquet_outputs("tmp/output")` in the notebook (or use your
    chosen transform output folder). It discovers filenames automatically,
-   reports unreadable Parquet files and does not walk the entire working
-   directory. Symlinked paths are skipped during discovery; this is a local
-   inspection helper, not a security sandbox.
+   reports unreadable Parquet files and warns when directory traversal is
+   incomplete. It does not walk the entire working directory. Symlinked paths
+   are skipped during discovery; this is a local inspection helper, not a
+   security sandbox.
 6. For non-sensitive samples only, uncomment the optional five-row preview.
    The default report reads metadata, not document contents.
 
