@@ -151,6 +151,46 @@ class InspectionTests(unittest.TestCase):
         self.assertIn("No readable Parquet files found in the scanned directories.", report)
         self.assertNotIn("No Parquet files found.", report)
 
+    def test_one_unreadable_file_does_not_hide_readable_siblings(self):
+        root = Path("/fictional/output")
+        bad, good = root / "blocked.parquet", root / "visible.parquet"
+
+        def walk(_directory, *, followlinks, onerror):
+            yield str(root), [], [bad.name, good.name]
+
+        def resolve(path):
+            if path == bad:
+                raise PermissionError("synthetic private diagnostic")
+            return path
+
+        with patch.object(Path, "resolve", resolve), \
+             patch.object(Path, "is_dir", lambda path: path == root), \
+             patch.object(Path, "is_file", lambda path: path in (bad, good)), \
+             patch.object(Path, "is_symlink", lambda path: False), \
+             patch.object(os, "walk", side_effect=walk), \
+             patch.dict(self.helpers, {"describe_parquet": lambda _: {"rows": 2, "columns": ["x"]}}):
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(self.helpers["report_parquet_outputs"](root), [good])
+        self.assertIn("incomplete directory scan (1 error(s))", output.getvalue())
+        self.assertIn("visible.parquet: 2 rows; columns: x", output.getvalue())
+        self.assertNotIn("synthetic private diagnostic", output.getvalue())
+
+    def test_untrusted_metadata_cannot_add_terminal_control_or_fake_report_lines(self):
+        root = Path("/fictional/output")
+        name = root / "synthetic\nforged.parquet"
+        with patch.dict(self.helpers, {
+            "find_parquet_outputs": lambda _, **_kwargs: (root, [name]),
+            "describe_parquet": lambda _: {"rows": 1, "columns": ["line\nextra", "red\x1b[31m", "दस्तावेज़"]},
+        }):
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(self.helpers["report_parquet_outputs"](root), [name])
+        report = output.getvalue()
+        self.assertEqual(len(report.splitlines()), 1)
+        self.assertNotIn("\x1b", report)
+        self.assertIn("दस्तावेज़", report)
+        self.assertIn(r"synthetic\u000aforged.parquet", report)
+        self.assertIn(r"line\u000aextra", report)
+
     def test_notebook_no_longer_reads_hardcoded_names_or_walks_cwd(self):
         combined = "\n".join(self.code_cells)
         self.assertNotIn("pq.read_table('tmp/output/archive1.parquet')", combined)
