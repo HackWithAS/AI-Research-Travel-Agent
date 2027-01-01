@@ -35,7 +35,8 @@ cells install dependencies and download sample files from the internet.
 5. Run `report_parquet_outputs("tmp/output")` in the notebook (or use your
    chosen transform output folder). It discovers filenames automatically,
    reports unreadable Parquet files, warns when detected directory or candidate
-   path errors make discovery incomplete, and escapes non-printing characters
+   path errors make discovery incomplete, distinguishes an inaccessible output root
+   from an empty or missing output folder, and escapes non-printing characters
    in displayed filenames and schema names. It does not walk the entire working directory. Symlinked paths
    are skipped during discovery; this is a local inspection helper, not a
    security sandbox.

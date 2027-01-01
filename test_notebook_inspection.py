@@ -6,6 +6,8 @@ from contextlib import redirect_stdout
 import io
 import json
 import os
+import stat
+from types import SimpleNamespace
 from pathlib import Path
 import tempfile
 import unittest
@@ -59,7 +61,7 @@ class InspectionTests(unittest.TestCase):
             return outside / path.name if path == escape else path
 
         with patch.object(Path, "resolve", resolve), \
-             patch.object(Path, "is_dir", lambda path: path == root), \
+             patch.object(Path, "stat", lambda path: SimpleNamespace(st_mode=stat.S_IFDIR)), \
              patch.object(Path, "is_file", lambda path: path in regular), \
              patch.object(Path, "is_symlink", lambda path: path in (alias, linked)), \
              patch.object(os, "walk", side_effect=walk) as scoped_walk:
@@ -72,12 +74,40 @@ class InspectionTests(unittest.TestCase):
     def test_missing_directory_does_not_walk_or_read(self):
         root = Path("/fictional/missing")
         with patch.object(Path, "resolve", lambda path: path), \
-             patch.object(Path, "is_dir", lambda path: False), \
+             patch.object(Path, "stat", side_effect=FileNotFoundError("missing")), \
              patch.object(os, "walk") as walk:
             with redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(self.helpers["report_parquet_outputs"](root), [])
         walk.assert_not_called()
         self.assertIn("No Parquet files found", output.getvalue())
+
+    def test_root_resolution_failure_is_reported_without_private_details(self):
+        root = Path("/fictional/inaccessible")
+        for error in (PermissionError("synthetic private location"),
+                      RuntimeError("synthetic private symlink loop")):
+            with self.subTest(error=type(error).__name__), \
+                 patch.object(Path, "resolve", side_effect=error), \
+                 patch.object(os, "walk") as walk, \
+                 redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(self.helpers["report_parquet_outputs"](root), [])
+                walk.assert_not_called()
+                report = output.getvalue()
+                self.assertIn("Could not inspect the selected output directory", report)
+                self.assertNotIn("synthetic private", report)
+                self.assertNotIn("No Parquet files found.", report)
+
+    def test_unreadable_root_is_not_reported_as_empty(self):
+        root = Path("/fictional/inaccessible")
+        with patch.object(Path, "resolve", lambda path: path), \
+             patch.object(Path, "stat", side_effect=PermissionError("private root")), \
+             patch.object(Path, "is_dir", return_value=False), \
+             patch.object(os, "walk") as walk, \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(self.helpers["report_parquet_outputs"](root), [])
+            walk.assert_not_called()
+            self.assertIn("Could not inspect the selected output directory", output.getvalue())
+            self.assertNotIn("private root", output.getvalue())
+            self.assertNotIn("No Parquet files found.", output.getvalue())
 
     def test_describe_only_reads_metadata_from_real_parquet_buffer(self):
         stream = pa.BufferOutputStream()
@@ -122,7 +152,7 @@ class InspectionTests(unittest.TestCase):
             onerror(PermissionError("synthetic private path"))
 
         with patch.object(Path, "resolve", lambda path: path), \
-             patch.object(Path, "is_dir", lambda path: path == root), \
+             patch.object(Path, "stat", lambda path: SimpleNamespace(st_mode=stat.S_IFDIR)), \
              patch.object(Path, "is_file", lambda path: path == valid), \
              patch.object(Path, "is_symlink", lambda path: False), \
              patch.object(os, "walk", side_effect=walk), \
@@ -142,7 +172,7 @@ class InspectionTests(unittest.TestCase):
             return iter(())
 
         with patch.object(Path, "resolve", lambda path: path), \
-             patch.object(Path, "is_dir", lambda path: path == root), \
+             patch.object(Path, "stat", lambda path: SimpleNamespace(st_mode=stat.S_IFDIR)), \
              patch.object(os, "walk", side_effect=walk):
             with redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(self.helpers["report_parquet_outputs"](root), [])
@@ -164,7 +194,7 @@ class InspectionTests(unittest.TestCase):
             return path
 
         with patch.object(Path, "resolve", resolve), \
-             patch.object(Path, "is_dir", lambda path: path == root), \
+             patch.object(Path, "stat", lambda path: SimpleNamespace(st_mode=stat.S_IFDIR)), \
              patch.object(Path, "is_file", lambda path: path in (bad, good)), \
              patch.object(Path, "is_symlink", lambda path: False), \
              patch.object(os, "walk", side_effect=walk), \
